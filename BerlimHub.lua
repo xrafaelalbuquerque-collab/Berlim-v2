@@ -44,7 +44,7 @@ local FLY_SPEED_DEFAULT = 100
 local FakeCharacterModel = nil
 
 -- >>> TROQUE AQUI: coloque a URL raw do SEU repositório GitHub
-local RAW_SCRIPT_URL = "https://raw.githubusercontent.com/SEU_USER/SEU_REPO/main/BerlimHub.lua"
+local RAW_SCRIPT_URL = "https://raw.githubusercontent.com/xrafaelalbuquerque-collab/Berlim-v2/refs/heads/main/BerlimHub.lua"
 
 local VALID_AREAS = {
     "Meadow", "CoralReef", "Winter", "Desert", "CrystalMines",
