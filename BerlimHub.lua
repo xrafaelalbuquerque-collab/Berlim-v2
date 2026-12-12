@@ -1,6 +1,5 @@
 --[[
-    Script Name: Berlim Hub VIP
-    Theme: Purple / Red / Black
+    Script Name: Berlim Hub VIP (Safe Mode)
 ]]--
 
 local Players = game:GetService("Players")
@@ -13,23 +12,26 @@ local CoreGui = game:GetService("CoreGui")
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then return end
 
-local TargetGui = (gethui and gethui()) or CoreGui or LocalPlayer:WaitForChild("PlayerGui")
+-- Proteção para pegar a GUI sem dar erro no Delta
+local TargetGui
+pcall(function() TargetGui = gethui() end)
+if not TargetGui then TargetGui = CoreGui end
+if not TargetGui then TargetGui = LocalPlayer:WaitForChild("PlayerGui") end
+
 local oldUI = TargetGui:FindFirstChild("BerlimVIP")
 if oldUI then oldUI:Destroy() end
 
--- >>> TROQUE PELO ID DA SUA FOTO (Instruções no final) <<<
 local ORB_IMAGE = "rbxassetid://81781182887248" 
-local RAW_SCRIPT_URL = "https://raw.githubusercontent.com/xrafaelalbuquerque-collab/Berlim-v2/refs/heads/main/BerlimHub.lua"
 
--- ===== MÓDULOS DO JOGO (OPEN SOURCE) =====
-local Networking = ReplicatedStorage:WaitForChild("Packages", 10) and ReplicatedStorage.Packages:WaitForChild("Networking", 10)
-local AskFieldEggCarry = Networking and Networking:WaitForChild("RF/EggWorld/AskFieldEggCarry", 5)
-local AskRedeemAll = Networking and Networking:WaitForChild("RF/Codex/AskRedeemAll", 5)
-local WearBest = Networking and Networking:WaitForChild("RF/Haul/WearBest", 5)
+-- Pega os módulos sem travar o script se não existirem
+local Packages = ReplicatedStorage:FindFirstChild("Packages")
+local Networking = Packages and Packages:FindFirstChild("Networking")
+local AskFieldEggCarry = Networking and Networking:FindFirstChild("RF/EggWorld/AskFieldEggCarry")
+local WearBest = Networking and Networking:FindFirstChild("RF/Haul/WearBest")
 local UpgradePen = ReplicatedStorage:FindFirstChild("UpgradePen")
 local UpgradeTreadmill = ReplicatedStorage:FindFirstChild("UpgradeTreadmill")
+local Remotes = ReplicatedStorage:FindFirstChild("Remotes")
 
--- Coordenadas do mapa (atualizado com Titan Temple)
 local AreaLocations = {
     ["Forest"] = Vector3.new(595, 71, -325),
     ["Lake"] = Vector3.new(740, 71, -413),
@@ -47,7 +49,6 @@ local AreaList = {"Forest", "Lake", "Desert", "Jungle", "Snow", "Volcano", "Abys
 local currentAreaIndex = 1
 local selectedArea = "Forest"
 
--- Cores do Tema
 local Colors = {
     Bg = Color3.fromRGB(12, 10, 18),
     Sidebar = Color3.fromRGB(8, 6, 12),
@@ -58,18 +59,15 @@ local Colors = {
     Sub = Color3.fromRGB(160, 150, 180)
 }
 
--- Estado
-local State = { AutoSteal = false, Speed = false, Bypass = false, AutoEquip = false, AutoUpgrade = false, Fly = false, Noclip = true }
+local State = { AutoSteal = false, Speed = false, AutoEquip = false, AutoUpgrade = false, Fly = false, Noclip = true }
 local IsBusy = false
 local StatusText
 local FlyBV, FlyBG
 local fixedSpeed = 200
 
--- ===== FUNÇÕES LÓGICAS =====
-
 local function getCFrame(obj)
     if not obj then return nil end
-    if obj:IsA("Model") then return obj:PrimaryPart and obj.PrimaryPart.CFrame or obj:GetPivot() end
+    if obj:IsA("Model") then return obj.PrimaryPart and obj.PrimaryPart.CFrame or obj:GetPivot() end
     if obj:IsA("BasePart") then return obj.CFrame end
     return nil
 end
@@ -78,31 +76,6 @@ local function getTargetBaseCFrame()
     local success, base = pcall(function() return workspace.__OBJECTS.Build.MainMap.Bases:GetChildren()[8] end)
     if success and base then return getCFrame(base) end
     return nil
-end
-
-local function setupBypass()
-    local char = LocalPlayer.Character
-    if not char then return end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if not hum then return end
-    
-    local oldHealth, oldMax = hum.Health, hum.MaxHealth
-    hum.Archivable = true
-    local clone = hum:Clone()
-    for _, v in ipairs(clone:GetChildren()) do if v:IsA("Animator") then v:Destroy() end end
-    
-    hum.Name = "_OldHumanoid"
-    clone.Name = "Humanoid"
-    clone.Parent = char
-    local anim = Instance.new("Animator")
-    anim.Parent = clone
-    
-    clone.WalkSpeed = State.Speed and fixedSpeed or 16
-    clone.MaxHealth = oldMax
-    clone.Health = oldHealth
-    
-    if workspace.CurrentCamera then workspace.CurrentCamera.CameraSubject = clone end
-    hum:Destroy()
 end
 
 local function startFly()
@@ -127,9 +100,6 @@ local function stopFly()
     end
 end
 
--- ===== LOOPS DE AUTOMAÇÃO =====
-
--- Auto Steal (ValueHat Engine + Plant)
 task.spawn(function()
     while task.wait(0.1) do
         if State.AutoSteal and not IsBusy then
@@ -137,7 +107,7 @@ task.spawn(function()
             local char = LocalPlayer.Character
             local hrp = char and char:FindFirstChild("HumanoidRootPart")
             
-            if hrp and AskFieldEggCarry then
+            if hrp and AskFieldEggCarry and StatusText then
                 StatusText.Text = "Status: Viajando para " .. selectedArea
                 local areaPos = AreaLocations[selectedArea]
                 hrp.CFrame = CFrame.new(areaPos)
@@ -183,7 +153,6 @@ task.spawn(function()
     end
 end)
 
--- Speed & Bypass Loop
 RunService.Heartbeat:Connect(function()
     if State.Speed and LocalPlayer.Character then
         local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
@@ -191,12 +160,13 @@ RunService.Heartbeat:Connect(function()
     end
 end)
 
--- Auto Equip & Upgrades
 task.spawn(function()
     while task.wait(1) do
         if State.AutoEquip then
             pcall(function()
-                ReplicatedStorage.Remotes.Reliable:FireServer({ E = 3986368133, P = {}, R = "20" })
+                if Remotes and Remotes:FindFirstChild("Reliable") then
+                    Remotes.Reliable:FireServer({ E = 3986368133, P = {}, R = "20" })
+                end
                 if WearBest then WearBest:InvokeServer() end
             end)
         end
@@ -207,7 +177,6 @@ task.spawn(function()
     end
 end)
 
--- Fly & Noclip Loop
 RunService.RenderStepped:Connect(function()
     if State.Fly and LocalPlayer.Character then
         local hrp = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
@@ -241,7 +210,6 @@ ScreenGui.Name = "BerlimVIP"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = TargetGui
 
--- Botão Flutuante (Sua Imagem)
 local OrbBtn = Instance.new("ImageButton")
 OrbBtn.Size = UDim2.new(0, 60, 0, 60)
 OrbBtn.Position = UDim2.new(0, 20, 0.5, -30)
@@ -255,7 +223,6 @@ orbStroke.Color = Colors.Purple
 orbStroke.Thickness = 2.5
 orbStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 
--- Arrastar Orb
 local dragging, dragInput, dragStart, startPos
 OrbBtn.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -277,7 +244,6 @@ UserInputService.InputChanged:Connect(function(input)
     end
 end)
 
--- Janela Principal
 local MainWin = Instance.new("Frame")
 MainWin.Size = UDim2.new(0, 580, 0, 400)
 MainWin.Position = UDim2.new(0.5, -290, 0.5, -200)
@@ -292,7 +258,6 @@ mainStroke.Thickness = 1.5
 
 OrbBtn.MouseButton1Click:Connect(function() MainWin.Visible = not MainWin.Visible end)
 
--- Header
 local TopBar = Instance.new("Frame")
 TopBar.Size = UDim2.new(1, 0, 0, 50)
 TopBar.BackgroundTransparency = 1
@@ -321,7 +286,6 @@ CloseBtn.TextSize = 15
 CloseBtn.Parent = TopBar
 CloseBtn.MouseButton1Click:Connect(function() MainWin.Visible = false end)
 
--- Sidebar
 local Sidebar = Instance.new("Frame")
 Sidebar.Size = UDim2.new(0, 150, 1, -60)
 Sidebar.Position = UDim2.new(0, 10, 0, 50)
@@ -391,7 +355,6 @@ TabFarm.MouseButton1Click:Connect(function() SelectTab(TabFarm, PageFarm) end)
 TabPlayer.MouseButton1Click:Connect(function() SelectTab(TabPlayer, PagePlayer) end)
 TabConfig.MouseButton1Click:Connect(function() SelectTab(TabConfig, PageConfig) end)
 
--- Componentes UI
 local function CreateToggle(parent, text, default, callback)
     local frame = Instance.new("Frame")
     frame.Size = UDim2.new(1, 0, 0, 42)
@@ -447,7 +410,6 @@ local function CreateButton(parent, text, callback)
     btn.MouseButton1Click:Connect(callback)
 end
 
--- Preencher Aba Farm
 StatusText = Instance.new("TextLabel")
 StatusText.Size = UDim2.new(1, 0, 0, 32)
 StatusText.BackgroundColor3 = Colors.Element
@@ -478,7 +440,6 @@ CreateToggle(PageFarm, "Ativar Auto Steal", false, function(v) State.AutoSteal =
 CreateToggle(PageFarm, "Auto Equipar Melhor Pet", false, function(v) State.AutoEquip = v end)
 CreateToggle(PageFarm, "Auto Melhorar Base/Treadmill", false, function(v) State.AutoUpgrade = v end)
 
--- Preencher Aba Player
 CreateToggle(PagePlayer, "Ativar Fly", false, function(v)
     State.Fly = v
     if v then startFly() else stopFly() end
@@ -486,15 +447,11 @@ end)
 CreateToggle(PagePlayer, "Noclip", true, function(v) State.Noclip = v end)
 CreateToggle(PagePlayer, "Speed Hack (Bypass)", false, function(v)
     State.Speed = v
-    State.Bypass = v
-    if v then setupBypass() end
 end)
 
--- Preencher Aba Config
 CreateButton(PageConfig, "Reiniciar Hub", function()
     if TargetGui:FindFirstChild("BerlimVIP") then TargetGui.BerlimVIP:Destroy() end
 end)
 
--- Iniciar
 SelectTab(TabFarm, PageFarm)
 print("[BERLIM VIP] Carregado com sucesso!")
