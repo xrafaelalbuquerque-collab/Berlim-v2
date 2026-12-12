@@ -1,6 +1,6 @@
 --[[
     Script Name: Berlim Hub V2 | Divine Style
-    Credits: Berlim Hub
+    Credits: Berlim Pascoal
     Theme: Purple & Red
 ]]--
 
