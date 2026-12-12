@@ -18,7 +18,7 @@ local oldUI = TargetGui:FindFirstChild("BerlimVIP")
 if oldUI then oldUI:Destroy() end
 
 -- >>> TROQUE PELO ID DA SUA FOTO (Instruções no final) <<<
-local ORB_IMAGE = "rbxassetid://136902684546260" 
+local ORB_IMAGE = "rbxassetid://81781182887248" 
 local RAW_SCRIPT_URL = "https://raw.githubusercontent.com/xrafaelalbuquerque-collab/Berlim-v2/refs/heads/main/BerlimHub.lua"
 
 -- ===== MÓDULOS DO JOGO (OPEN SOURCE) =====
