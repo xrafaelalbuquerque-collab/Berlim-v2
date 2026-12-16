@@ -6,7 +6,8 @@ local env = (getgenv and getgenv()) or _G
 if env.BerlimHub then pcall(env.BerlimHub) end
 
 local alive, conns, on = true, {}, {}
-local cfg = { speed = 60, fly = 60, travel = 120 }
+local cfg = { speed = 1000, fly = 300, travel = 1000 }
+local logs, vertical = {}, 0
 local base, wanted, busy, travelId, oldSpeed = nil, nil, false, 0, nil
 local skip, collided, marks = {}, {}, {}
 local say = function() end
@@ -34,7 +35,7 @@ local function mods()
   return game_
 end
 
-local function eggs()
+local function moduleEggs()
   local m, list = mods(), {}
   if not m then return list end
   local ok, snap = pcall(m.state.GetAreaEggSnapshot)
@@ -49,11 +50,53 @@ local function eggs()
         name = tostring(a and a.DisplayName or rec.AssetCategory),
         rarity = tostring(rar and (rar.DisplayName or rar._id) or "?"),
         color = rar and typeof(rar.Color) == "Color3" and rar.Color or Color3.fromRGB(200, 150, 255),
-        dist = root and (pos - root.Position).Magnitude or 0 })
+        dist = root and (pos - root.Position).Magnitude or 0,
+        id = rec.Uid, icon = a and type(a.Icon) == "string" and a.Icon or "" })
     end
   end
   table.sort(list, function(a, b) return a.dist < b.dist end)
   return list
+end
+
+local function promptPos(p)
+  local a = p.Parent
+  if a:IsA("Attachment") then return a.WorldPosition end
+  if a:IsA("BasePart") then return a.Position end
+  if a:IsA("Model") then return a:GetPivot().Position end
+end
+local function stealPrompts()
+  local out = {}
+  for _, d in ipairs(workspace:GetDescendants()) do
+    if d:IsA("ProximityPrompt") and d.Enabled then
+      local t = string.lower(d.ActionText)
+      if (t:find("steal") or t:find("roubar")) and d.Parent and promptPos(d) then table.insert(out, d) end
+    end
+  end
+  return out
+end
+local function eggs()
+  local list = moduleEggs()
+  if #list > 0 then return list end
+  local _, _, root = char()
+  for _, p in ipairs(stealPrompts()) do
+    local pos = promptPos(p)
+    table.insert(list, { pos = pos, id = p, prompt = p, name = p.ObjectText ~= "" and p.ObjectText or "Ovo",
+      rarity = "?", icon = "", color = Color3.fromRGB(200, 150, 255), dist = root and (pos - root.Position).Magnitude or 0 })
+  end
+  table.sort(list, function(a, b) return a.dist < b.dist end)
+  return list
+end
+local function firePrompt(pos)
+  local best, bestDist
+  for _, p in ipairs(stealPrompts()) do
+    local d = (promptPos(p) - pos).Magnitude
+    if d < (bestDist or 20) then best, bestDist = p, d end
+  end
+  if not best then return false end
+  if fireproximityprompt then fireproximityprompt(best)
+  else best:InputHoldBegin(); task.wait(best.HoldDuration + 0.1); best:InputHoldEnd() end
+  task.wait(best.HoldDuration + 0.3)
+  return true
 end
 
 local function moveTo(target)
@@ -74,31 +117,40 @@ local function moveTo(target)
 end
 
 local function steal(e)
-  if busy then return end
-  if not base then say("Salve sua base primeiro"); return end
+  if busy then say("Já tem um roubo em andamento"); return end
+  local _, _, root = char()
+  if not root then say("Personagem não encontrado"); return end
+  local home = base or root.CFrame
   busy = true
   local ok, err = pcall(function()
     say("Indo até " .. e.name)
     local id = travelId + 1
     if not moveTo(e.pos + Vector3.new(0, 3, 0)) then return end
-    task.wait(0.4)
+    task.wait(0.35)
     if travelId ~= id then return end
-    local rec, payload = e.rec, { Uid = e.rec.Uid }
-    if rec.AreaId and rec.NestId then payload.FirstAreaSlotKey = rec.AreaId .. ":" .. rec.NestId end
-    local got, reason = mods().remotes.EggWorld.AskFieldEggCarry:InvokeServer(payload)
-    if got ~= true then say("Jogo recusou: " .. tostring(reason)); return end
+    local got, reason = false, "sem prompt perto"
+    if e.rec then
+      local payload = { Uid = e.rec.Uid }
+      if e.rec.AreaId and e.rec.NestId then payload.FirstAreaSlotKey = e.rec.AreaId .. ":" .. e.rec.NestId end
+      local sent, a, b = pcall(function() return mods().remotes.EggWorld.AskFieldEggCarry:InvokeServer(payload) end)
+      if sent then got, reason = a == true, b else reason = a end
+      say("Resposta do jogo: " .. tostring(got) .. " " .. tostring(reason))
+    end
+    if not got then
+      got = firePrompt(e.pos)
+      say(got and "Prompt de roubo acionado" or ("Não pegou: " .. tostring(reason)))
+    end
     if travelId ~= id then return end
-    say("Pegou " .. e.name .. ", voltando")
-    if moveTo(base.Position) then say("Na base com " .. e.name) end
+    if got and moveTo(home.Position) then say("Voltei com a tentativa: " .. e.name) end
   end)
-  skip[e.rec.Uid] = os.clock() + 10
+  skip[e.id] = os.clock() + 10
   busy = false
   if not ok then say("Erro: " .. tostring(err)) end
 end
 
 local function nextEgg()
   for _, e in ipairs(eggs()) do
-    if (not wanted or e.name == wanted) and (skip[e.rec.Uid] or 0) < os.clock() then return e end
+    if (not wanted or e.name == wanted) and (skip[e.id] or 0) < os.clock() then return e end
   end
 end
 
@@ -130,12 +182,12 @@ end
 local function draggable(handle, target, tap)
   local active, start, origin, moved
   bind(handle.InputBegan, function(i)
-    if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+    if i.UserInputState == Enum.UserInputState.Begin and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1) then
       active, start, origin, moved = i, i.Position, target.Position, false
     end
   end)
   bind(UIS.InputChanged, function(i)
-    if active and (i == active or i.UserInputType == Enum.UserInputType.MouseMovement) then
+    if active and (i == active or (active.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement)) then
       local d = i.Position - start
       moved = moved or d.Magnitude > 8
       if moved then target.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y) end
@@ -166,7 +218,47 @@ button(header, "×", { Size = UDim2.fromOffset(32, 30), Position = UDim2.new(1, 
 local status = make("TextLabel", { Text = "Salve sua base para começar", Size = UDim2.new(1, -20, 0, 24), Position = UDim2.new(0, 10, 0, 312),
   BackgroundTransparency = 1, TextColor3 = Color3.fromRGB(185, 160, 220), Font = Enum.Font.Gotham, TextSize = 12,
   TextTruncate = Enum.TextTruncate.AtEnd }, panel)
-say = function(t) status.Text = t end
+local toast = round(make("TextLabel", { Size = UDim2.fromOffset(360, 30), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 6),
+  BackgroundColor3 = BG, TextColor3 = WHITE, Font = Enum.Font.GothamMedium, TextSize = 13, TextTruncate = Enum.TextTruncate.AtEnd, Visible = false }, gui))
+make("UIStroke", { Color = PURPLE }, toast)
+local toastId = 0
+say = function(t)
+  t = tostring(t)
+  status.Text, toast.Text, toast.Visible = t, t, true
+  table.insert(logs, t)
+  if #logs > 40 then table.remove(logs, 1) end
+  toastId = toastId + 1
+  local id = toastId
+  task.delay(3, function() if id == toastId then toast.Visible = false end end)
+end
+make("UIGradient", { Rotation = 90, Color = ColorSequence.new(WHITE, Color3.fromRGB(150, 130, 190)) }, panel)
+
+local speedPanel = round(make("Frame", { Size = UDim2.fromOffset(190, 74), Position = UDim2.new(1, -200, 0, 50),
+  BackgroundColor3 = BG, BorderSizePixel = 0, Active = true, Visible = false }, gui), UDim.new(0, 12))
+make("UIStroke", { Color = PURPLE, Thickness = 1.5 }, speedPanel)
+local speedText = make("TextLabel", { Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, TextColor3 = WHITE,
+  Font = Enum.Font.GothamBold, TextSize = 14, Text = "VELOCIDADE " .. cfg.speed, Active = true }, speedPanel)
+draggable(speedText, speedPanel)
+for i, step in ipairs({ -250, 250 }) do
+  button(speedPanel, step < 0 and "- 250" or "+ 250", { Size = UDim2.fromOffset(84, 36), Position = UDim2.fromOffset(8 + (i - 1) * 90, 32), BackgroundColor3 = PURPLE }, function()
+    cfg.speed = math.clamp(cfg.speed + step, 250, 5000)
+    speedText.Text = "VELOCIDADE " .. cfg.speed
+  end)
+end
+button(gui, "⚡", { Size = UDim2.fromOffset(40, 40), Position = UDim2.new(1, -250, 0, 50), TextSize = 20, BackgroundColor3 = PURPLE },
+  function() speedPanel.Visible = not speedPanel.Visible end)
+
+local flyPad = {}
+for i, v in ipairs({ 1, -1 }) do
+  local b = button(gui, v > 0 and "▲" or "▼", { Size = UDim2.fromOffset(46, 46), Position = UDim2.new(1, -130, 0.45, (i - 1) * 54), Visible = false })
+  bind(b.InputBegan, function(inp) if inp.UserInputState == Enum.UserInputState.Begin then vertical = v end end)
+  bind(b.InputEnded, function() vertical = 0 end)
+  flyPad[i] = b
+end
+
+local rare = button(gui, "", { Size = UDim2.fromOffset(58, 58), Position = UDim2.new(1, -66, 0.22, 0), BackgroundColor3 = Color3.fromRGB(215, 30, 50) })
+make("UIStroke", { Color = WHITE, Thickness = 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, rare)
+local rareImg = make("ImageLabel", { Size = UDim2.new(1, -8, 1, -8), Position = UDim2.fromOffset(4, 4), BackgroundTransparency = 1 }, rare)
 
 -- Bola com anel vermelho girando
 local ball = button(gui, "🥚", { Size = UDim2.fromOffset(56, 56), Position = UDim2.new(0, 16, 0.3, 0), TextSize = 28 })
@@ -224,7 +316,7 @@ end)
 toggle(farm, "3. Auto Steal", "auto", function(v) if not v then travelId = travelId + 1 end end)
 item(farm, "Voltar para a base", function() if base then moveTo(base.Position) end end)
 item(farm, "Parar", function() travelId = travelId + 1 end)
-cycle(farm, "Velocidade de ida e volta", "travel", { 60, 120, 200, 300 })
+cycle(farm, "Velocidade de ida e volta", "travel", { 250, 500, 1000, 2000 })
 
 local rows = {}
 local function refresh()
@@ -242,16 +334,17 @@ local function refresh()
   say(loadErr or (#found .. " ovos no mapa"))
 end
 item(list, "Atualizar lista", refresh)
+bind(rare.Activated, function()
+  panel.Visible = true
+  for k, v in pairs(pages) do v.s.Visible = k == "Ovos"; v.tab.BackgroundColor3 = k == "Ovos" and PURPLE or CARD end
+  task.spawn(refresh)
+end)
 item(list, "Alvo: qualquer ovo", function() wanted = nil; say("Alvo: qualquer ovo") end)
 
 toggle(esp, "ESP ovos (nome e raridade)", "espEgg")
 toggle(esp, "ESP jogadores", "espPlayer")
 
-toggle(me, "Velocidade", "speed", function(v)
-  local _, h = char()
-  if h then if v then oldSpeed = h.WalkSpeed elseif oldSpeed then h.WalkSpeed = oldSpeed end end
-end)
-cycle(me, "WalkSpeed", "speed", { 40, 60, 100, 150 })
+toggle(me, "Super velocidade", "speed", function(v) speedPanel.Visible = v end)
 toggle(me, "Pulo infinito", "jump")
 toggle(me, "Noclip", "noclip", function(v)
   if not v then
@@ -259,9 +352,19 @@ toggle(me, "Noclip", "noclip", function(v)
     collided = {}
   end
 end)
-toggle(me, "Voar", "fly")
-cycle(me, "Velocidade do voo", "fly", { 40, 60, 100, 150 })
+toggle(me, "Voar", "fly", function(v)
+  for _, b in ipairs(flyPad) do b.Visible = v end
+  local _, h = char()
+  if h then h.PlatformStand = v end
+  vertical = 0
+end)
+cycle(me, "Velocidade do voo", "fly", { 100, 300, 600, 1000 })
 toggle(me, "Anti-AFK", "afk")
+item(me, "Copiar registro de erros", function()
+  local text = "modulos=" .. tostring(mods() ~= nil) .. " " .. tostring(loadErr) .. " ovos=" .. #eggs() ..
+    " prompts=" .. #stealPrompts() .. "\n" .. table.concat(logs, "\n")
+  if setclipboard then setclipboard(text); say("Registro copiado") else print(text); say("Registro no console") end
+end)
 
 local function close()
   if not alive then return end
@@ -270,21 +373,22 @@ local function close()
   for _, m in ipairs(marks) do m:Destroy() end
   for p in pairs(collided) do p.CanCollide = true end
   local _, h = char()
-  if h and on.speed and oldSpeed then h.WalkSpeed = oldSpeed end
+  if h and on.fly then h.PlatformStand = false end
   gui:Destroy()
 end
 env.BerlimHub = close
 item(me, "Fechar o hub", close)
 
-bind(Run.Heartbeat, function()
+bind(Run.Heartbeat, function(dt)
   local _, h, r = char()
-  if not h then return end
-  if on.speed then h.WalkSpeed = cfg.speed end
-  if on.fly and not busy then
-    local look, move = workspace.CurrentCamera.CFrame.LookVector, h.MoveDirection
-    local flat = Vector3.new(look.X, 0, look.Z)
-    local fwd = flat.Magnitude > 0.01 and move:Dot(flat.Unit) or 0
-    r.AssemblyLinearVelocity = move * cfg.fly + Vector3.new(0, look.Y * fwd * cfg.fly, 0)
+  if not h or busy then return end
+  local move = h.MoveDirection
+  if on.fly then
+    h.PlatformStand = true
+    r.AssemblyLinearVelocity = Vector3.zero
+    r.CFrame = r.CFrame + (move + Vector3.new(0, vertical, 0)) * cfg.fly * dt
+  elseif on.speed then
+    r.CFrame = r.CFrame + move * cfg.speed * dt
   end
 end)
 bind(Run.Stepped, function()
@@ -348,11 +452,10 @@ task.spawn(function()
   end
 end)
 
--- Logo: baixa do seu repositório (opcional)
+local RANK = { Common = 1, Uncommon = 2, Rare = 3, Epic = 4, Legendary = 5, Mythic = 6, Cosmic = 7, Secret = 8, Eternal = 9, Divine = 10 }
 task.spawn(function()
-  pcall(function()
-    local url = "https://raw.githubusercontent.com/xrafaelalbuquerque-collab/Berlim-v2/main/BerlimPascoal.png"
-    writefile("BerlimPascoal.png", game:HttpGet(url))
-    logo.Image = (getcustomasset or getsynasset)("BerlimPascoal.png")
-  end)
-end)
+  while alive do
+    pcall(function()
+      local best
+      for _, e in ipairs(eggs()) do
+        if not b
